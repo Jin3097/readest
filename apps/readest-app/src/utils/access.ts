@@ -193,6 +193,21 @@ export const isSelfHosted = (): boolean =>
   (process.env['SELF_HOSTED'] || process.env['NEXT_PUBLIC_SELF_HOSTED']) === 'true';
 
 /**
+ * Personal self-hosted web edition: running on the web platform with
+ * `SELF_HOSTED=true` and no custom Supabase backend configured. Hides Readest
+ * Cloud account/billing prompts and desktop download promos while keeping
+ * third-party cloud sync (WebDAV, S3/R2, Google Drive, OneDrive) unlocked.
+ */
+export const isPersonalWebMode = (): boolean =>
+  isWebAppPlatform() &&
+  isSelfHosted() &&
+  !(
+    getRuntimeConfig()?.supabaseUrl ||
+    process.env['SUPABASE_URL'] ||
+    process.env['NEXT_PUBLIC_SUPABASE_URL']
+  );
+
+/**
  * The single gate for premium features: a self-hosted deployment, a paid
  * subscription, or the Full Customization unlock bought outright.
  */

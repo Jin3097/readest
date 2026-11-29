@@ -127,7 +127,7 @@ const escapeXml = (str: string) => {
 // editions. A numeral style left out here does not merely lose its own
 // headings: its chapters glue into one oversized part that isGoodMatches
 // rejects, dropping the TOC for the entire book. See issue #6172.
-const CJK_NUMBER_DIGITS = '零〇一二两兩三四五六七八九十壹贰貳叁叄參肆伍陆陸柒捌玖拾0-9';
+const CJK_NUMBER_DIGITS = '零〇一二两兩三四五六七八九十壹贰貳叁叄參肆伍陆陸柒捌玖拾0-9０-９';
 const CJK_NUMBER_UNITS = '百千万萬佰仟';
 const CJK_NUMBER_CHARS = `${CJK_NUMBER_DIGITS}${CJK_NUMBER_UNITS}`;
 // Spaces as the heading split allows them (第一 卷), around a required numeral.
@@ -380,89 +380,16 @@ export class TxtToEpubConverter {
     const headSampleSize = Math.min(file.size, ENCODING_HEAD_SAMPLE_BYTES);
     const headBuffer = await file.slice(0, headSampleSize).arrayBuffer();
     const headSample = new Uint8Array(headBuffer);
-
-    try {
-      this.assertStrictUtf8Sample(headSample);
-      if (file.size > headSampleSize * 2) {
-        const midSampleSize = Math.min(ENCODING_MID_SAMPLE_BYTES, file.size - headSampleSize);
-        const midSampleStart = Math.floor((file.size - midSampleSize) / 2);
-        const midBuffer = await file
-          .slice(midSampleStart, midSampleStart + midSampleSize)
-          .arrayBuffer();
-        this.assertStrictUtf8Sample(new Uint8Array(midBuffer));
-      }
-      return 'utf-8';
-    } catch {
-      let validBytes = 0;
-      let checkedBytes = 0;
-      const sampleSize = Math.min(headSample.length, 10000);
-
-      for (let i = 0; i < sampleSize; i++) {
-        try {
-          new TextDecoder('utf-8', { fatal: true }).decode(headSample.slice(i, i + 100));
-          validBytes += 100;
-          checkedBytes += 100;
-          i += 99;
-        } catch {
-          checkedBytes++;
-        }
-      }
-
-      const validPercentage = checkedBytes > 0 ? (validBytes / checkedBytes) * 100 : 0;
-      console.log(`UTF-8 validity: ${validPercentage.toFixed(2)}%`);
-      if (validPercentage > 80) {
-        console.log('Treating as UTF-8 despite some invalid sequences');
-        return 'utf-8';
-      }
+    let midSample: Uint8Array | undefined;
+    if (file.size > headSampleSize * 2) {
+      const midSampleSize = Math.min(ENCODING_MID_SAMPLE_BYTES, file.size - headSampleSize);
+      const midSampleStart = Math.floor((file.size - midSampleSize) / 2);
+      const midBuffer = await file
+        .slice(midSampleStart, midSampleStart + midSampleSize)
+        .arrayBuffer();
+      midSample = new Uint8Array(midBuffer);
     }
-
-    if (headSample[0] === 0xff && headSample[1] === 0xfe) {
-      return 'utf-16le';
-    }
-
-    if (headSample[0] === 0xfe && headSample[1] === 0xff) {
-      return 'utf-16be';
-    }
-
-    if (headSample[0] === 0xef && headSample[1] === 0xbb && headSample[2] === 0xbf) {
-      return 'utf-8';
-    }
-
-    const sample = headSample.slice(0, Math.min(1024, headSample.length));
-    let highByteCount = 0;
-    for (let i = 0; i < sample.length; i++) {
-      if (sample[i]! >= 0x80) {
-        highByteCount++;
-      }
-    }
-
-    const highByteRatio = sample.length > 0 ? highByteCount / sample.length : 0;
-    if (highByteRatio > 0.3) {
-      return 'gbk';
-    }
-
-    if (highByteRatio > 0.1) {
-      let sjisPattern = false;
-      for (let i = 0; i < sample.length - 1; i++) {
-        const b1 = sample[i]!;
-        const b2 = sample[i + 1]!;
-        if (
-          ((b1 >= 0x81 && b1 <= 0x9f) || (b1 >= 0xe0 && b1 <= 0xfc)) &&
-          ((b2 >= 0x40 && b2 <= 0x7e) || (b2 >= 0x80 && b2 <= 0xfc))
-        ) {
-          sjisPattern = true;
-          break;
-        }
-      }
-
-      if (sjisPattern) {
-        return 'shift-jis';
-      }
-
-      return 'gb18030';
-    }
-
-    return 'utf-8';
+    return this.detectEncodingFromSamples(headSample, midSample);
   }
 
   private async readHeaderTextFromFile(
@@ -747,17 +674,20 @@ export class TxtToEpubConverter {
       // first regex that splits "well enough" wins — so separate entries would
       // recognize one tier and silently drop the other.
       const cjkNumber = `第[ 　${CJK_NUMBER_DIGITS}][ 　${CJK_NUMBER_CHARS}]*`;
+      // Allow single hyphens inside titles (e.g. 第一章 破晓-上) while rejecting
+      // multi-dash divider lines (----) without using lookbehind regexes.
+      const titleChars = String.raw`(?:[^\r\n-]|-(?!-)){0,36}`;
       // Tier 1 — chapter units. Real headings; a title may attach directly
       // (第一章天地初开) or after a separator.
-      const chapterUnit = String.raw`[章节節回讲講篇话話](?:[：:、 　\(\)0-9]*[^\n-]{0,36})`;
+      const chapterUnit = String.raw`[章节節回讲講篇话話](?:[：:、 　\(\)0-9０-９]*${titleChars})`;
       // Tier 2 — volume/measure-word units. These double as 量词 in prose
       // (第一封信 "the first letter", 第四本书 "the fourth book"), so a title only
       // counts when introduced by a separator (：:、, space, parens) or the line
       // ends — never a bare noun directly after the unit. See issue #4658.
-      const volumeUnit = String.raw`[卷本册冊部封](?:[：:、 　\(\)][：:、 　\(\)0-9]*[^\n-]{0,36})?`;
-      const numberedHeading = String.raw`${cjkNumber}(?:${chapterUnit}|${volumeUnit})(?!\S)`;
-      const prefaceHeading = String.raw`(?:楔子|前言|简介|引言|序言|序章|总论|概论|后记|番外篇|番外|外传)(?:[：: 　][^\n-]{0,36})?(?!\S)`;
-      const englishHeading = String.raw`chapter[\s.]*[0-9]+(?:[：:. 　]+[^\n-]{0,50})?(?!\S)`;
+      const volumeUnit = String.raw`[卷本册冊部封](?:[：:、 　\(\)][：:、 　\(\)0-9０-９]*${titleChars})?`;
+      const numberedHeading = String.raw`(?:正文[ 　]+)?${cjkNumber}(?:${chapterUnit}|${volumeUnit})(?!\S)`;
+      const prefaceHeading = String.raw`(?:楔子|前言|简介|簡介|引言|引子|序言|序章|序幕|总论|總論|概论|概論|后记|後記|尾声|尾聲|终章|終章|大结局|大結局|番外篇|番外|外传|外傳|完本感言|卷首语|卷首語)(?:[：: 　]${titleChars})?(?!\S)`;
+      const englishHeading = String.raw`chapter[\s.]*[0-9]+(?:[：:. 　]+[^\r\n-]{0,50})?(?!\S)`;
       chapterRegexps.push(
         new RegExp(
           String.raw`(?:^|\n)\s*(` +
@@ -771,8 +701,8 @@ export class TxtToEpubConverter {
           String.raw`(?:^|\n)\s*` +
             '(' +
             [
-              String.raw`[一二三四五六七八九十][零〇一二三四五六七八九十百千万]?[：:、 　][^\n-]{0,36}(?=\n|$)`,
-              String.raw`[0-9]+[^\n]{0,16}(?=\n|$)`,
+              String.raw`[一二三四五六七八九十][零〇一二三四五六七八九十百千万]?[：:、 　]${titleChars}(?=\r?\n|$)`,
+              String.raw`[0-9０-９]+[^\r\n]{0,16}(?=\r?\n|$)`,
             ].join('|') +
             ')',
           'gu',
@@ -964,99 +894,192 @@ export class TxtToEpubConverter {
   }
 
   private detectEncoding(buffer: ArrayBuffer): string | undefined {
-    const utf8HeadSampleSize = Math.min(buffer.byteLength, 64 * 1024);
-    const utf8HeadSample = buffer.slice(0, utf8HeadSampleSize);
-
-    try {
-      this.assertStrictUtf8Sample(new Uint8Array(utf8HeadSample));
-      if (buffer.byteLength > utf8HeadSampleSize * 2) {
-        const midSampleSize = Math.min(8192, buffer.byteLength - utf8HeadSampleSize);
-        const midSampleStart = Math.floor((buffer.byteLength - midSampleSize) / 2);
-        const midSample = buffer.slice(midSampleStart, midSampleStart + midSampleSize);
-        this.assertStrictUtf8Sample(new Uint8Array(midSample));
-      }
-      return 'utf-8';
-    } catch {
-      const uint8Array = new Uint8Array(buffer);
-      // Try tolerant UTF-8 detection - check if most of it is valid UTF-8
-      let validBytes = 0;
-      let checkedBytes = 0;
-      const sampleSize = Math.min(uint8Array.length, 10000);
-
-      for (let i = 0; i < sampleSize; i++) {
-        try {
-          new TextDecoder('utf-8', { fatal: true }).decode(uint8Array.slice(i, i + 100));
-          validBytes += 100;
-          checkedBytes += 100;
-          i += 99;
-        } catch {
-          checkedBytes++;
-        }
-      }
-
-      const validPercentage = checkedBytes > 0 ? (validBytes / checkedBytes) * 100 : 0;
-      console.log(`UTF-8 validity: ${validPercentage.toFixed(2)}%`);
-
-      // If more than 80% is valid UTF-8, consider it UTF-8 with some corruption
-      if (validPercentage > 80) {
-        console.log('Treating as UTF-8 despite some invalid sequences');
-        return 'utf-8';
-      }
-      // If UTF-8 decoding fails, try to detect other encodings
+    const utf8HeadSampleSize = Math.min(buffer.byteLength, ENCODING_HEAD_SAMPLE_BYTES);
+    const headSample = new Uint8Array(buffer, 0, utf8HeadSampleSize);
+    let midSample: Uint8Array | undefined;
+    if (buffer.byteLength > utf8HeadSampleSize * 2) {
+      const midSampleSize = Math.min(
+        ENCODING_MID_SAMPLE_BYTES,
+        buffer.byteLength - utf8HeadSampleSize,
+      );
+      const midSampleStart = Math.floor((buffer.byteLength - midSampleSize) / 2);
+      midSample = new Uint8Array(buffer, midSampleStart, midSampleSize);
     }
+    return this.detectEncodingFromSamples(headSample, midSample);
+  }
 
-    const headerBytes = new Uint8Array(buffer.slice(0, 4));
-
-    if (headerBytes[0] === 0xff && headerBytes[1] === 0xfe) {
+  private detectEncodingFromSamples(
+    headSample: Uint8Array,
+    midSample?: Uint8Array,
+  ): string | undefined {
+    // 1. Check BOMs BEFORE UTF-8 probing so UTF-16 files with mostly ASCII
+    //    bytes are never misclassified as UTF-8.
+    if (
+      headSample.length >= 3 &&
+      headSample[0] === 0xef &&
+      headSample[1] === 0xbb &&
+      headSample[2] === 0xbf
+    ) {
+      return 'utf-8';
+    }
+    if (headSample.length >= 2 && headSample[0] === 0xff && headSample[1] === 0xfe) {
       return 'utf-16le';
     }
-
-    if (headerBytes[0] === 0xfe && headerBytes[1] === 0xff) {
+    if (headSample.length >= 2 && headSample[0] === 0xfe && headSample[1] === 0xff) {
       return 'utf-16be';
     }
 
-    if (headerBytes[0] === 0xef && headerBytes[1] === 0xbb && headerBytes[2] === 0xbf) {
+    // 2. Detect BOM-less UTF-16 by checking NUL byte distribution in the head.
+    if (headSample.length >= 4) {
+      const nulProbeLen = Math.min(headSample.length, 1024);
+      let evenNuls = 0;
+      let oddNuls = 0;
+      for (let i = 0; i < nulProbeLen; i++) {
+        if (headSample[i] === 0x00) {
+          if (i % 2 === 0) evenNuls++;
+          else oddNuls++;
+        }
+      }
+      if (oddNuls > nulProbeLen * 0.25 && oddNuls > evenNuls * 4) {
+        return 'utf-16le';
+      }
+      if (evenNuls > nulProbeLen * 0.25 && evenNuls > oddNuls * 4) {
+        return 'utf-16be';
+      }
+    }
+
+    // 3. Strict UTF-8 validation on head (and mid for large files).
+    try {
+      this.assertStrictUtf8Sample(headSample);
+      if (midSample) {
+        this.assertStrictUtf8Sample(midSample);
+      }
+      return 'utf-8';
+    } catch {
+      // Fall through to tolerant UTF-8 and legacy CJK classification.
+    }
+
+    // 4. Inspect non-ASCII bytes in a 16KB sample. Only treat a non-strict file
+    //    as corrupted UTF-8 when the high bytes themselves form >85% valid
+    //    multi-byte UTF-8 sequences (never fooled by long ASCII headers).
+    const probeLen = Math.min(headSample.length, 16 * 1024);
+    let totalHighBytes = 0;
+    let validUtf8MultiBytes = 0;
+    for (let i = 0; i < probeLen; ) {
+      const b0 = headSample[i]!;
+      if (b0 < 0x80) {
+        i++;
+        continue;
+      }
+      const seqLen = this.matchUtf8SequenceLength(headSample, i, probeLen);
+      if (seqLen > 0) {
+        totalHighBytes += seqLen;
+        validUtf8MultiBytes += seqLen;
+        i += seqLen;
+      } else {
+        totalHighBytes++;
+        i++;
+      }
+    }
+
+    if (totalHighBytes === 0) {
       return 'utf-8';
     }
 
-    // Analyze a sample of the content to guess between common East Asian encodings
-    // If the content has a high ratio of bytes in the 0x80-0xFF range, it's likely GBK/GB18030
-    const sample = new Uint8Array(buffer.slice(0, Math.min(1024, buffer.byteLength)));
-    let highByteCount = 0;
-
-    for (let i = 0; i < sample.length; i++) {
-      if (sample[i]! >= 0x80) {
-        highByteCount++;
-      }
+    if (totalHighBytes >= 6 && validUtf8MultiBytes / totalHighBytes > 0.85) {
+      return 'utf-8';
     }
 
-    const highByteRatio = highByteCount / sample.length;
-    if (highByteRatio > 0.3) {
-      return 'gbk';
-    }
+    // 5. Score East Asian legacy encodings (GB18030 covers GBK & GB2312;
+    //    Big5 covers Traditional Chinese; Shift-JIS covers Japanese).
+    const sample = headSample.subarray(0, probeLen);
+    return this.detectLegacyCjkEncoding(sample);
+  }
 
-    if (highByteRatio > 0.1) {
-      let sjisPattern = false;
-      for (let i = 0; i < sample.length - 1; i++) {
-        const b1 = sample[i]!;
-        const b2 = sample[i + 1]!;
-        if (
-          ((b1 >= 0x81 && b1 <= 0x9f) || (b1 >= 0xe0 && b1 <= 0xfc)) &&
-          ((b2 >= 0x40 && b2 <= 0x7e) || (b2 >= 0x80 && b2 <= 0xfc))
-        ) {
-          sjisPattern = true;
-          break;
+  private matchUtf8SequenceLength(bytes: Uint8Array, i: number, limit: number): number {
+    const b0 = bytes[i]!;
+    // 2-byte: C2..DF, 80..BF
+    if (b0 >= 0xc2 && b0 <= 0xdf && i + 1 < limit) {
+      const b1 = bytes[i + 1]!;
+      if ((b1 & 0xc0) === 0x80) return 2;
+      return 0;
+    }
+    // 3-byte: E0..EF (excluding overlongs and UTF-16 surrogates)
+    if (b0 >= 0xe0 && b0 <= 0xef && i + 2 < limit) {
+      const b1 = bytes[i + 1]!;
+      const b2 = bytes[i + 2]!;
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) return 0;
+      if (b0 === 0xe0 && b1 < 0xa0) return 0;
+      if (b0 === 0xed && b1 >= 0xa0) return 0;
+      return 3;
+    }
+    // 4-byte: F0..F4
+    if (b0 >= 0xf0 && b0 <= 0xf4 && i + 3 < limit) {
+      const b1 = bytes[i + 1]!;
+      const b2 = bytes[i + 2]!;
+      const b3 = bytes[i + 3]!;
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) return 0;
+      if (b0 === 0xf0 && b1 < 0x90) return 0;
+      if (b0 === 0xf4 && b1 >= 0x90) return 0;
+      return 4;
+    }
+    return 0;
+  }
+
+  private detectLegacyCjkEncoding(sample: Uint8Array): string {
+    // High-frequency Simplified + Traditional Chinese characters & CJK punctuation
+    // used to distinguish GB18030, Big5, and Shift-JIS cleanly with zero deps.
+    const commonHan =
+      '的一是不了在人有我他这个们中来上大为和国地到以说时要就出会可也你对生能而子那得于着下自之年过发后作里用道行所然家种事成方多经么去法学如都同现当没动面起看定天分还进好小部其些主样理心她本前开但因只从想实日军者意无力它与长把机十民第公此已工使情明性知全三又关点正业外将两高间由问很最重并物手应战向头文体政美相见被利什二等产或新己制身果加西斯月话合回特代内信表化老给世位次度门任常先海通教儿原东声提立及比员解水名真论处走义各入几口认条平系气题活尔更别打女变四神总何电数安少报才结反受目太量再感建务做接必场件计管期市直德资命山金指克许统区保至队形社便空决治展马科司五基眼书非则听白却界达光放强即像难且权思王象完设式色路记南品住告类求据程北边死张该交规万取拉格望觉术领共确传师观清今切院让识候带导争运笑飞风步改收根干造言联持组每济车亲极林服快办议往元英士证近失转夫令准布始怎呢存未远叫台单影具罗字爱击流备兵连调深商算质团红集百需价格' +
+      '這們為國說時會對於著過發後裡種經麼學現當沒動面開實軍無與長把機問最重應戰頭體見產製話回代信給門變總電數報結場計管資區隊決馬書則聽卻界達光強難權設記類據規萬領確傳師觀讓識導爭運飛改幹聯組濟車親極辦議證轉準單羅愛擊備調質團紅集需價';
+    const commonHanSet = new Set(commonHan);
+    const cjkPunctSet = new Set('，。！？、；：“”‘’（）《》【】「」『』—…');
+
+    const candidates: Array<{ name: string; score: number }> = [];
+    // Drop up to 2 trailing bytes if the sample was sliced mid-character at 16KB
+    // so a truncated tail never adds a spurious U+FFFD penalty.
+    const safeSample = sample.length > 16 ? sample.subarray(0, sample.length - 2) : sample;
+
+    for (const encoding of ['gb18030', 'big5', 'shift-jis'] as const) {
+      if (!this.isEncodingSupported(encoding)) continue;
+      const decoded = new TextDecoder(encoding, { fatal: false }).decode(safeSample);
+      let score = 0;
+      let kanaCount = 0;
+      for (let i = 0; i < decoded.length; i++) {
+        const code = decoded.charCodeAt(i);
+        if (code === 0xfffd) {
+          score -= 20;
+        } else if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+          score -= 10;
+        } else if (code >= 0x3040 && code <= 0x30ff) {
+          kanaCount++;
+          score += encoding === 'shift-jis' ? 5 : 1;
+        } else if (code >= 0xff61 && code <= 0xff9f) {
+          // Halfwidth katakana is a strong mojibake signal for non-Japanese bytes
+          score -= 3;
+        } else {
+          const ch = decoded[i]!;
+          if (cjkPunctSet.has(ch)) {
+            score += 4;
+          } else if (commonHanSet.has(ch)) {
+            score += 3;
+          } else if (code >= 0x4e00 && code <= 0x9fff) {
+            score += 0.25;
+          }
         }
       }
-
-      if (sjisPattern) {
-        return 'shift-jis';
+      // Shift-JIS without any kana is very rarely Japanese compared to GB18030/Big5
+      if (encoding === 'shift-jis' && kanaCount === 0) {
+        score -= 10;
       }
-
-      return 'gb18030';
+      candidates.push({ name: encoding, score });
     }
 
-    return 'utf-8';
+    if (candidates.length === 0) {
+      return 'gb18030';
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates[0]!.name;
   }
 
   private assertStrictUtf8Sample(sample: Uint8Array): void {
@@ -1100,6 +1123,7 @@ export class TxtToEpubConverter {
       normalized,
       ...(normalized === 'gbk' ? ['gb18030', 'gb2312'] : []),
       ...(normalized === 'gb18030' ? ['gbk', 'gb2312'] : []),
+      ...(normalized === 'big5' ? ['big5-hkscs', 'gb18030'] : []),
       ...(normalized === 'shift-jis' ? ['shift_jis', 'sjis'] : []),
       ...(normalized === 'utf-16' ? ['utf-16le', 'utf-16be'] : []),
       'utf-8',

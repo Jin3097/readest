@@ -30,6 +30,7 @@ import {
   rollIntoTelemetryPromptBucket,
   setTelemetryDecision,
 } from '@/utils/telemetry';
+import { isSelfHosted } from '@/utils/access';
 import { getLibraryViewSettings } from '@/helpers/settings';
 import { SETTINGS_FILENAME } from '@/services/constants';
 import type { AppService } from '@/types/system';
@@ -67,6 +68,15 @@ const finalizeTelemetryDecision = ({
   isNewUser: boolean;
   onShowPrompt: () => void;
 }) => {
+  if (isSelfHosted()) {
+    optOutTelemetry();
+    if (settings.telemetryEnabled) {
+      settings.telemetryEnabled = false;
+      void appService.saveSettings(settings);
+    }
+    return;
+  }
+
   const existing = getTelemetryDecision();
   if (existing === 'pending') {
     onShowPrompt();

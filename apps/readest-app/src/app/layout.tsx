@@ -7,26 +7,19 @@ import Providers from '@/components/Providers';
 
 import '../styles/globals.css';
 
-const url = 'https://web.readest.com/';
-// What search results show for web.readest.com, so it names what people search
-// for. The installed apps set their own window titles, and the reader replaces
-// this with the book's title.
-const title = 'Readest Web — Free Online EPUB Reader';
-const description =
-  'Read EPUB, PDF and other ebooks in your browser with Readest: free, no install, ' +
-  'with highlights, notes and read aloud. Syncs with the Readest apps.';
-const previewImage = 'https://cdn.readest.com/images/open_graph_preview_read_now.png';
+const title = '阅读器';
+const description = '个人离线电子书阅读器，支持 EPUB、TXT、PDF 与多设备同步。';
 
 export const metadata: Metadata = {
-  metadataBase: new URL(url),
+  applicationName: title,
   title: {
     default: title,
-    template: '%s | Readest',
+    template: '%s | 阅读器',
   },
   description,
   generator: 'Next.js',
   manifest: '/manifest.json',
-  keywords: ['epub', 'pdf', 'ebook', 'reader', 'readest', 'pwa'],
+  keywords: ['epub', 'txt', 'pdf', 'ebook', 'reader', '阅读器', 'pwa'],
   authors: [
     {
       name: 'readest',
@@ -39,26 +32,18 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: 'Readest',
+    title: '阅读器',
     statusBarStyle: 'default',
   },
   openGraph: {
     type: 'website',
-    url,
     title,
     description,
-    images: [previewImage],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title,
-    description,
-    images: [previewImage],
   },
   other: {
     'apple-mobile-web-app-capable': 'yes',
-    'twitter:domain': 'web.readest.com',
-    'twitter:url': url,
+    'apple-mobile-web-app-title': '阅读器',
+    'mobile-web-app-capable': 'yes',
   },
 };
 
@@ -135,7 +120,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // Browser extensions can inject attributes on <html> before React hydrates it.
   return (
     <html
-      lang='en'
+      lang='zh-CN'
       suppressHydrationWarning
       className={process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'tauri' ? 'edge-to-edge' : ''}
     >

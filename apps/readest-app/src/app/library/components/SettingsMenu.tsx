@@ -7,6 +7,7 @@ import { MdCloudSync, MdSync, MdSyncProblem, MdOutlineSensors } from 'react-icon
 
 import { useAppRouter } from '@/hooks/useAppRouter';
 import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
+import { isPersonalWebMode, isSelfHosted } from '@/utils/access';
 import { DOWNLOAD_READEST_URL } from '@/services/constants';
 import { setReadingStatsDialogVisible } from '@/components/stats/ReadingStatsDialog';
 import { setVocabularyDialogVisible } from '@/components/vocabulary/VocabularyDialog';
@@ -55,7 +56,8 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
   const { userProfilePlan, quotas } = useQuotaStats(true);
   const { handleLogout } = useUserActions();
   const { themeMode, setThemeMode } = useThemeStore();
-  const { settings, setSettingsDialogOpen } = useSettingsStore();
+  const { settings, setSettingsDialogOpen, setRequestedPanel } = useSettingsStore();
+  const personalWeb = isPersonalWebMode();
   const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(settings.alwaysOnTop);
   const [isOpenLastBooks, setIsOpenLastBooks] = useState(settings.openLastBooks);
   const [isAutoImportBooksOnOpen, setIsAutoImportBooksOnOpen] = useState(
@@ -294,6 +296,12 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
   // object with esprima, which chokes on TypeScript's `!` non-null assertion.
   const firstProviderName = syncStatus.providers[0]?.name ?? '';
 
+  const openSyncSettings = () => {
+    setIsDropdownOpen?.(false);
+    setRequestedPanel?.('Integrations');
+    setSettingsDialogOpen(true);
+  };
+
   return (
     <Menu
       className={clsx(
@@ -302,7 +310,28 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
       )}
       onCancel={() => setIsDropdownOpen?.(false)}
     >
-      {user ? (
+      {personalWeb ? (
+        <>
+          {fileBackendCount > 0 && !syncStatus.needsSignIn && (
+            <MenuItem
+              label={syncStatus.label}
+              Icon={syncStatus.failed ? MdSyncProblem : MdSync}
+              iconClassName={syncStatus.syncing ? 'animate-reverse-spin' : ''}
+              onClick={handleSyncLibrary}
+              description={
+                syncStatus.providers.length > 1
+                  ? _('Library sync via {{count}} providers', {
+                      count: syncStatus.providers.length,
+                    })
+                  : _('Library sync via {{provider}}', {
+                      provider: firstProviderName,
+                    })
+              }
+            />
+          )}
+          <MenuItem label={_('Sync Settings')} Icon={MdCloudSync} onClick={openSyncSettings} />
+        </>
+      ) : user ? (
         <MenuItem
           label={
             userDisplayName
@@ -364,21 +393,23 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
         <MenuItem label={_('Sign In')} Icon={PiUserCircle} onClick={handleUserLogin}></MenuItem>
       )}
 
-      <MenuItem
-        label={_('Cloud File Transfers')}
-        Icon={MdCloudSync}
-        description={
-          hasActiveTransfers
-            ? _('{{activeCount}} active, {{pendingCount}} pending', {
-                activeCount: stats.active,
-                pendingCount: stats.pending,
-              })
-            : stats.failed > 0
-              ? _('{{failedCount}} failed', { failedCount: stats.failed })
-              : ''
-        }
-        onClick={openTransferQueue}
-      />
+      {(!personalWeb || fileBackendCount > 0 || hasActiveTransfers || stats.failed > 0) && (
+        <MenuItem
+          label={_('Cloud File Transfers')}
+          Icon={MdCloudSync}
+          description={
+            hasActiveTransfers
+              ? _('{{activeCount}} active, {{pendingCount}} pending', {
+                  activeCount: stats.active,
+                  pendingCount: stats.pending,
+                })
+              : stats.failed > 0
+                ? _('{{failedCount}} failed', { failedCount: stats.failed })
+                : ''
+          }
+          onClick={openTransferQueue}
+        />
+      )}
       {isTauriAppPlatform() && (
         <MenuItem
           label={_('Auto Import on File Open')}
@@ -475,10 +506,12 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
         </ul>
       </MenuItem>
       <hr aria-hidden='true' className='border-base-200 my-1' />
-      {user && userProfilePlan === 'free' && (
+      {!isSelfHosted() && user && userProfilePlan === 'free' && (
         <MenuItem label={_('Upgrade to Readest Premium')} onClick={handleUpgrade} />
       )}
-      {isWebAppPlatform() && <MenuItem label={_('Download Readest')} onClick={downloadReadest} />}
+      {isWebAppPlatform() && !personalWeb && (
+        <MenuItem label={_('Download Readest')} onClick={downloadReadest} />
+      )}
       <MenuItem label={_('About Readest')} onClick={showAboutReadest} />
     </Menu>
   );

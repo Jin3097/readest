@@ -8,7 +8,7 @@ import { isBlockedHost } from '@/utils/network';
 export type PublicFetchInit = {
   method?: string;
   headers?: HeadersInit;
-  body?: string | null;
+  body?: string | Buffer | Uint8Array | null;
   signal?: AbortSignal;
   /** Give up when the socket sees no traffic for this long. */
   idleTimeoutMs?: number;
@@ -141,7 +141,13 @@ const isNodeServer = () =>
  * callers re-validate each hop.
  */
 export async function publicFetch(url: string, init: PublicFetchInit): Promise<Response> {
-  if (!isNodeServer()) return fetch(url, { ...init, redirect: 'manual' });
+  if (!isNodeServer()) {
+    return fetch(url, {
+      ...init,
+      body: init.body as BodyInit | null | undefined,
+      redirect: 'manual',
+    });
+  }
   const { hostname } = new URL(url);
   if (isBlockedHost(hostname)) throw blockedError(`${hostname} is`);
   const { default: dns } = await import('node:dns');

@@ -20,9 +20,21 @@ const exportOutput = appPlatform !== 'web' && !isDev;
 // local `build-web` (output undefined), dev, and the Cloudflare/OpenNext
 // deploy — which forces standalone itself via NEXT_PRIVATE_STANDALONE.
 const standaloneOutput = !exportOutput && process.env['BUILD_STANDALONE'] === 'true';
+const webSelfHosted =
+  appPlatform === 'web'
+    ? process.env['SELF_HOSTED'] || process.env['NEXT_PUBLIC_SELF_HOSTED'] || 'true'
+    : undefined;
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(webSelfHosted !== undefined
+    ? {
+        env: {
+          SELF_HOSTED: webSelfHosted,
+          NEXT_PUBLIC_SELF_HOSTED: webSelfHosted,
+        },
+      }
+    : {}),
   // Ensure Next.js uses SSG instead of SSR
   // https://nextjs.org/docs/pages/building-your-application/deploying/static-exports
   // The Docker production image opts into a self-contained `.next/standalone`
@@ -52,6 +64,10 @@ const nextConfig = {
     // equal keys) when the import graph changes.
     turbopackFileSystemCacheForDev: true,
     turbopackFileSystemCacheForBuild: false,
+    // Keep webpack PWA builds well within Vercel Hobby's 8 GB RAM ceiling and
+    // release webpack's worker heap before the TypeScript check runs.
+    webpackMemoryOptimizations: true,
+    webpackBuildWorker: true,
     // `middleware.ts` matches /api/*, so Next buffers a clone of every request
     // body to let both the middleware and the route handler read it. Past this
     // limit the clone is truncated and the handler sees a short body ending
@@ -88,6 +104,7 @@ const nextConfig = {
       // can't find fflate (only installed in this app's node_modules).
       fflate: path.resolve(__dirname, 'node_modules/fflate'),
       ...(appPlatform !== 'web' ? { '@readest/turso-database-wasm/webpack': false } : {}),
+      ...(appPlatform === 'web' ? { 'tauri-plugin-turso': false } : {}),
       // music-metadata only parses user-picked files in the browser; its
       // file-type dependency leaves a webpackIgnore'd `import('strtok3')` in
       // the server bundle that the OpenNext esbuild pass cannot resolve.
@@ -112,7 +129,7 @@ const nextConfig = {
       // ship it inside the app.
       ...(appPlatform !== 'web'
         ? { '@readest/turso-database-wasm/webpack': './src/utils/stub.ts' }
-        : {}),
+        : { 'tauri-plugin-turso': './src/utils/stub.ts' }),
     },
   },
   transpilePackages: [

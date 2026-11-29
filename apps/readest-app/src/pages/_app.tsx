@@ -18,17 +18,18 @@ function MyApp({ Component, pageProps }: AppProps) {
           name='viewport'
           content='minimum-scale=1, initial-scale=1, width=device-width, shrink-to-fit=no, user-scalable=no, viewport-fit=cover'
         />
-        <meta name='application-name' content='Readest' />
+        <meta name='application-name' content='阅读器' />
         <meta name='apple-mobile-web-app-capable' content='yes' />
         <meta name='apple-mobile-web-app-status-bar-style' content='default' />
-        <meta name='apple-mobile-web-app-title' content='Readest' />
+        <meta name='apple-mobile-web-app-title' content='阅读器' />
         <meta
           name='description'
-          content='Readest is an open-source eBook reader supporting EPUB, PDF, and sync across devices.'
+          content='个人离线电子书阅读器，支持 EPUB、TXT、PDF 与多设备同步。'
         />
         <meta name='format-detection' content='telephone=no' />
         <meta name='mobile-web-app-capable' content='yes' />
-        <meta name='theme-color' content='white' />
+        <meta name='theme-color' content='#ffffff' />
+        <link rel='apple-touch-icon' sizes='180x180' href='/apple-touch-icon.png' />
         <link rel='manifest' href='/manifest.json' />
       </Head>
       <EnvProvider>

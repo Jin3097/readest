@@ -1,5 +1,5 @@
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
-import { isTauriAppPlatform } from '@/services/environment';
+import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 
 /**
  * Minimal WebDAV client used by the Integrations panel.
@@ -160,6 +160,56 @@ const buildAuthHeader = (username: string, password: string): string => {
 /** Public alias for callers that need to build the same Basic header. */
 export const buildBasicAuthHeader = buildAuthHeader;
 
+export const WEBDAV_PROXY_PATH = '/api/webdav-proxy';
+
+/**
+ * On the web build (running on an http/https origin), external HTTPS WebDAV
+ * servers (Jianguoyun, Nextcloud, Synology, Alist, etc.) almost never send
+ * browser CORS headers. Route those requests through the same-origin Next.js
+ * `/api/webdav-proxy` endpoint instead so iOS Safari and desktop browsers can
+ * sync cleanly.
+ */
+export const shouldUseWebDAVProxy = (targetUrl: string): boolean => {
+  if (!isWebAppPlatform()) return false;
+  if (typeof window === 'undefined' || !window.location) return false;
+  const { protocol, origin } = window.location;
+  if (protocol !== 'http:' && protocol !== 'https:') return false;
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.origin === origin) return false;
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Rewrite an external HTTPS WebDAV request to go through `/api/webdav-proxy`
+ * over HTTP POST (with the real WebDAV verb in `x-webdav-method`) so serverless
+ * hosts like Vercel never reject custom WebDAV methods like PROPFIND / MKCOL.
+ */
+export const prepareWebDAVRequest = (
+  url: string,
+  init: RequestInit,
+): { url: string; init: RequestInit } => {
+  if (!shouldUseWebDAVProxy(url)) {
+    return { url, init };
+  }
+  const method = (init.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init.headers);
+  headers.set('x-webdav-target-url', url);
+  headers.set('x-webdav-method', method);
+  return {
+    url: WEBDAV_PROXY_PATH,
+    init: {
+      ...init,
+      method: 'POST',
+      headers,
+    },
+  };
+};
+
 const getFetch = () => (isTauriAppPlatform() ? tauriFetch : window.fetch.bind(window));
 
 /**
@@ -188,8 +238,9 @@ const fetchWithTimeout = async (
 ): Promise<Response> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const prepared = prepareWebDAVRequest(url, init);
   try {
-    return await fetchFn(url, { ...init, signal: controller.signal });
+    return await fetchFn(prepared.url, { ...prepared.init, signal: controller.signal });
   } catch (e) {
     if (controller.signal.aborted) throw new Error('Request timed out');
     throw e;

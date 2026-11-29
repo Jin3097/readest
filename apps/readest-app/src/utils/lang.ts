@@ -198,6 +198,14 @@ export const detectLanguage = (content: string): string => {
   try {
     const head = content.substring(0, LANGUAGE_SAMPLE_MAX_CHARS);
     const sample = stripLanguageNoise(head).substring(0, 1000);
+    // When CJK characters already outnumber Latin words, trust the script
+    // directly: mixed ASCII headers + Chinese prose otherwise confuse franc
+    // into unrelated Latin-script languages (e.g. Turkish), disabling Chinese
+    // TXT chapter splitting.
+    const scriptLang = inferLangFromScript(sample, '');
+    if (scriptLang === 'zh' || scriptLang === 'ja' || scriptLang === 'ko') {
+      return scriptLang;
+    }
     const iso6393Lang = franc(sample);
     const iso6391Lang = code6393to6391(iso6393Lang);
     if (iso6391Lang) return iso6391Lang;
@@ -205,7 +213,7 @@ export const detectLanguage = (content: string): string => {
     // to English there sends the caller down the wrong path (e.g. TXT chapter
     // detection never applies the Chinese regexps), so read the script instead.
     // See issue #6172.
-    return inferLangFromScript(sample, '') || 'en';
+    return scriptLang || 'en';
   } catch {
     console.warn('Language detection failed, defaulting to en.');
     return 'en';

@@ -33,6 +33,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useCloudSyncStatus } from '@/hooks/useCloudSyncStatus';
 import { getStyles } from '@/utils/style';
+import { isPersonalWebMode } from '@/utils/access';
 import { navigateToLogin } from '@/utils/nav';
 import { getScrollGapAttr } from '@/utils/webtoon';
 import { applyPageTurnAttributes } from '@/app/reader/hooks/useCapturedTurn';
@@ -60,7 +61,8 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
   const router = useRouter();
   const { user } = useAuth();
   const { envConfig, appService } = useEnv();
-  const { setSettingsDialogOpen, setSettingsDialogBookKey } = useSettingsStore();
+  const { setSettingsDialogOpen, setSettingsDialogBookKey, setRequestedPanel } = useSettingsStore();
+  const personalWeb = isPersonalWebMode();
   const { getView, getViewSettings, getViewState, getProgress, setViewSettings, recreateViewer } =
     useReaderStore();
   const config = useBookConfig(bookKey)!;
@@ -160,8 +162,14 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
     // configured the row must sync, not bounce the user to a login they do not
     // need (#5910).
     if (syncStatus.needsSignIn) {
-      navigateToLogin(router);
       setIsDropdownOpen?.(false);
+      if (personalWeb) {
+        setSettingsDialogBookKey(bookKey);
+        setRequestedPanel?.('Integrations');
+        setSettingsDialogOpen(true);
+      } else {
+        navigateToLogin(router);
+      }
       return;
     }
     // One tap, every provider the user selected. Before #5910 this dispatched
@@ -560,7 +568,7 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
       <hr aria-hidden='true' className='border-base-300 my-1' />
 
       <MenuItem
-        label={syncStatus.label}
+        label={personalWeb && syncStatus.needsSignIn ? _('Sync Settings') : syncStatus.label}
         description={
           // Which provider the status belongs to. Only worth saying when a
           // third-party backend is in play — with Readest Cloud alone the row
@@ -574,7 +582,9 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
               ? _('Synced via {{provider}}', { provider: syncStatus.providers[0].name })
               : undefined
         }
-        Icon={syncStatus.needsSignIn || syncStatus.failed ? MdSyncProblem : MdSync}
+        Icon={
+          (!personalWeb && syncStatus.needsSignIn) || syncStatus.failed ? MdSyncProblem : MdSync
+        }
         iconClassName={
           syncStatus.syncing || (user && viewState?.syncing) ? 'animate-reverse-spin' : ''
         }

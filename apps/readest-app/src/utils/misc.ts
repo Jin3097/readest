@@ -34,8 +34,8 @@ export const makeSafeFilename = (filename: string, replacement = '_') => {
 export const getLocale = () => {
   const locale = localStorage?.getItem('i18nextLng') || navigator?.language || '';
   // POSIX locale values (e.g. 'C', 'C.UTF-8', 'POSIX') are not valid BCP 47
-  // tags and would cause Intl/toLocaleString to throw — fall back to en-US
-  if (!locale || /^(C|POSIX)(\..*)?$/i.test(locale)) return 'en-US';
+  // tags and would cause Intl/toLocaleString to throw — fall back to zh-CN
+  if (!locale || /^(C|POSIX)(\..*)?$/i.test(locale)) return 'zh-CN';
   return locale;
 };
 
