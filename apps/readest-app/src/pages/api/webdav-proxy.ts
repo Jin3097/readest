@@ -213,6 +213,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.status(response.status);
     res.setHeader('Cache-Control', 'no-store');
     for (const name of FORWARDED_RESPONSE_HEADERS) {
+      if (name === 'content-length' && effectiveMethod !== 'HEAD') {
+        continue;
+      }
       const value = response.headers.get(name);
       if (value !== null) {
         res.setHeader(name, value);
@@ -225,6 +228,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     const responseBuffer = Buffer.from(await response.arrayBuffer());
+    res.setHeader('content-length', String(responseBuffer.byteLength));
     return res.send(responseBuffer);
   } catch (error) {
     const code =

@@ -244,6 +244,66 @@ describe('/api/webdav-proxy handler', () => {
     expect(res.status).toHaveBeenCalledWith(403);
     expect(publicFetchMock).not.toHaveBeenCalled();
   });
+
+  it('sets content-length from decompressed buffer instead of stale compressed upstream header', async () => {
+    const decompressedXml =
+      '<D:multistatus><D:response>中文书名测试内容</D:response></D:multistatus>';
+    publicFetchMock.mockResolvedValueOnce(
+      new Response(decompressedXml, {
+        status: 207,
+        headers: {
+          'content-type': 'application/xml; charset=utf-8',
+          'content-encoding': 'gzip',
+          'content-length': '12',
+        },
+      }),
+    );
+
+    const req = makeReq({
+      method: 'POST',
+      headers: {
+        'x-webdav-target-url': 'https://dav.jianguoyun.com/dav/Readest/',
+        'x-webdav-method': 'PROPFIND',
+        depth: '1',
+      },
+    });
+    const res = makeRes();
+
+    await handler(req, res as unknown as NextApiResponse);
+
+    expect(res.status).toHaveBeenCalledWith(207);
+    expect(res.headers['content-length']).toBe(String(Buffer.byteLength(decompressedXml)));
+    const sent = res.send.mock.calls[0]?.[0] as Buffer | undefined;
+    expect(sent?.toString('utf-8')).toBe(decompressedXml);
+  });
+
+  it('preserves upstream content-length on HEAD requests', async () => {
+    publicFetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 200,
+        headers: {
+          'content-length': '204800',
+          etag: '"book-etag"',
+        },
+      }),
+    );
+
+    const req = makeReq({
+      method: 'POST',
+      headers: {
+        'x-webdav-target-url': 'https://dav.jianguoyun.com/dav/Readest/book.epub',
+        'x-webdav-method': 'HEAD',
+      },
+    });
+    const res = makeRes();
+
+    await handler(req, res as unknown as NextApiResponse);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.headers['content-length']).toBe('204800');
+    expect(res.headers['etag']).toBe('"book-etag"');
+    expect(res.end).toHaveBeenCalled();
+  });
 });
 
 describe('WebDAV client proxy routing', () => {
